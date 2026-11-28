@@ -1,0 +1,76 @@
+
+name: Build MH Rise APK from ZIP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract source ZIP
+        run: |
+          set -e
+          ZIP_FILE=$(find . -maxdepth 2 -type f -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Source ZIP not found!"
+            exit 1
+          fi
+          mkdir source-extracted
+          unzip -q "$ZIP_FILE" -d source-extracted
+          ROOT_DIR=$(find source-extracted -type d -name mhrise-recomp-main | head -n 1)
+          echo "SOURCE_ROOT=$ROOT_DIR" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-33"
+
+      - name: Setup dependencies
+        working-directory: ${{ env.SOURCE_ROOT }}
+        run: bash tools/setup.sh
+
+      - name: Compile shaders
+        working-directory: ${{ env.SOURCE_ROOT }}
+        run: bash tools/shaders.sh
+
+      - name: Build FFmpeg
+        working-directory: ${{ env.SOURCE_ROOT }}
+        run: bash tools/build_ffmpeg.sh
+
+      - name: Build APK
+        working-directory: ${{ env.SOURCE_ROOT }}
+        env:
+          RELEASE: '1'
+          LUA_LAB: '1'
+          APK_OUT: build/mhriseport-mali.apk
+        run: bash tools/build_apk.sh
+
+      - name: Verify APK
+        working-directory: ${{ env.SOURCE_ROOT }}
+        run: |
+          test -s build/mhriseport-mali.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging build/mhriseport-mali.apk
+          sha256sum build/mhriseport-mali.apk > build/apk-sha256.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MH-Rise-Mali-APK
+          path: |
+            ${{ env.SOURCE_ROOT }}/build/mhriseport-mali.apk
+            ${{ env.SOURCE_ROOT }}/build/apk-sha256.txt
+          if-no-files-found: error
+          retention-days: 14
